@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>DB50X</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="DB50X">
+  <meta name="theme-color" content="#000000">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon.png">
+  <link rel="icon" type="image/png" href="icon.png">
+  <style>
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: #000; color: #ccc;
+      font: 14px -apple-system, system-ui, sans-serif;
+      overscroll-behavior: none;
+      /* Not scrollable: avoids the blurred scroll-edge band iOS/iPadOS draws
+         at the top of scrollable content */
+      overflow: hidden; position: fixed; inset: 0; width: 100%;
+      -webkit-user-select: none; user-select: none;
+      -webkit-touch-callout: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    :root {
+      /* Keep the LCD clear of the blurred band under the iOS status bar */
+      --top: calc(env(safe-area-inset-top) + 32px);
+      --bottom: env(safe-area-inset-bottom);
+    }
+    body {
+      display: flex; align-items: center; justify-content: center;
+      padding: var(--top) env(safe-area-inset-right)
+               var(--bottom) env(safe-area-inset-left);
+      box-sizing: border-box;
+    }
+    /* LCD 400x240 + keyboard 400x540.8  => height/width = 1.952 */
+    #calc {
+      display: flex; flex-direction: column;
+      width: min(100vw, calc((100dvh - var(--top) - var(--bottom)) / 1.952));
+      max-width: 640px;
+    }
+    canvas { display: block; width: 100%; touch-action: none; }
+    #lcdCanvas {
+      aspect-ratio: 400 / 240; margin: 0 auto;
+      image-rendering: pixelated; background: #fff;
+    }
+    #keyCanvas {
+      background: url('keyboard.png') no-repeat;
+      background-size: 100% 100%;
+    }
+    #status {
+      position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 8px);
+      text-align: center; font-size: 12px; opacity: .7; pointer-events: none;
+    }
+    /* License and source link (LGPL), in the free band above the LCD */
+    #about {
+      position: fixed; top: calc(env(safe-area-inset-top) + 4px);
+      right: calc(env(safe-area-inset-right) + 10px);
+      font-size: 12px; line-height: 24px; color: #888; text-decoration: none;
+    }
+    #backup {
+      position: fixed; top: calc(env(safe-area-inset-top) + 4px);
+      left: calc(env(safe-area-inset-left) + 10px);
+      font-size: 12px; line-height: 24px; color: #888; text-decoration: none;
+    }
+    /* Backup panel: export and import state files (*.48S) */
+    #backupPanel {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, .85);
+      display: flex; align-items: center; justify-content: center;
+      -webkit-user-select: text; user-select: text;
+    }
+    #backupPanel[hidden] { display: none; }
+    #backupPanel .box {
+      background: #1c1c1e; color: #ddd; border-radius: 12px;
+      width: min(92vw, 420px); max-height: 80dvh; overflow-y: auto;
+      padding: 16px; box-sizing: border-box; font-size: 15px;
+    }
+    #backupPanel h2 { font-size: 18px; margin: 0 0 8px; }
+    #backupPanel ul { list-style: none; padding: 0; margin: 8px 0; }
+    #backupPanel li {
+      display: flex; align-items: center; gap: 8px;
+      padding: 8px 0; border-top: 1px solid #333;
+    }
+    #backupPanel li .name { flex: 1; overflow-wrap: anywhere; }
+    #backupPanel li small { display: block; color: #888; }
+    #backupPanel button {
+      font: inherit; color: #fff; background: #3a3a3c; border: 0;
+      border-radius: 8px; padding: 8px 12px;
+    }
+    #backupPanel .row { display: flex; gap: 8px; margin-top: 12px; }
+    #backupPanel .row button { flex: 1; }
+    #backupPanel .hint { color: #999; font-size: 13px; }
+    #backupMsg { color: #8c8; font-size: 13px; min-height: 1em; }
+    #logText {
+      font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere;
+      max-height: 45dvh; overflow-y: auto; margin: 8px 0;
+      background: #000; color: #ccc; padding: 8px; border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div id="calc">
+    <canvas id="lcdCanvas"></canvas>
+    <canvas id="keyCanvas"></canvas>
+  </div>
+  <div id="status">Lade …</div>
+  <!-- Separate window: leaving this page would stop the calculator before
+       its state is saved -->
+  <a id="about" href="about.html" target="_blank" rel="noopener">Lizenz &amp; Quellcode</a>
+  <a id="backup" href="#">Sicherung</a>
+  <div id="backupPanel" hidden>
+    <div class="box">
+      <h2>Sicherung</h2>
+      <div class="hint">Gespeicherte Zustände in dieser App. Exportieren legt
+        eine Kopie auf dem Gerät ab (iPhone: „In Dateien sichern“).</div>
+      <ul id="backupList"></ul>
+      <div id="backupMsg"></div>
+      <div class="row">
+        <button id="importBtn">Datei importieren …</button>
+        <button id="backupClose">Schließen</button>
+      </div>
+      <div class="row">
+        <button id="logBtn">Protokoll</button>
+      </div>
+      <div id="logBox" hidden>
+        <h2>Protokoll</h2>
+        <div class="hint">Fehler und Abstürze, die neuesten unten. Zum
+          Weitergeben kopieren und in eine Nachricht einfügen.</div>
+        <pre id="logText"></pre>
+        <div class="row">
+          <button id="logCopy">Kopieren</button>
+          <button id="logClear">Leeren</button>
+        </div>
+      </div>
+      <input type="file" id="importFile" accept=".48S,.48s,text/plain" hidden>
+      <p class="hint">Unter neuem Namen sichern im Rechner:
+        Gelbe Umschalttaste, <b>0</b> (SETUP) → <b>State</b> →
+        <b>Save State</b>.</p>
+    </div>
+  </div>
+
+<script>
+'use strict';
+// Name of the Emscripten output (replaced by build.sh)
+const WASM_JS = 'db50x.js';
+const BUILD_VERSION = 'v0.10.0-38-g51a9755e-pwa-20261222-1434';
+const COLOR = true;   // colour build (RGB565) or black and white (1 bpp)
+
+const DEBUG = false;
+const SIM_LCD_H = 240;
+// Black and white: 1 bit per pixel, 416-pixel mirrored scanlines, 16 hidden
+// Colour: RGB565, 16 bits per pixel, 400-pixel mirrored scanlines
+const SIM_LCD_SCANLINE = COLOR ? 400 : 416;
+const SIM_LCD_OFFSET = COLOR ? 0 : 16;
+const SIM_LCD_W = SIM_LCD_SCANLINE - SIM_LCD_OFFSET;
+const KB_RATIO = 1.3;
+const statusEl = document.getElementById('status');
+const setStatus = (t) => { statusEl.textContent = t || ''; };
+
+// Log of errors and crashes, kept across restarts: an iPhone has no console
+// to look at (window "Sicherung" → "Protokoll")
+const LOG_KEY = 'db50x-log';
+const LOG_MAX = 50000;
+const readLog = () => {
+  try { return localStorage.getItem(LOG_KEY) || ''; } catch (e) { return ''; }
+};
+const logLine = (text) => {
+  let log = readLog() + new Date().toLocaleString() + '  ' + text + '\n';
+  if (log.length > LOG_MAX) {
+    log = log.slice(log.length - LOG_MAX);
+    log = log.slice(log.indexOf('\n') + 1);
+  }
+  try { localStorage.setItem(LOG_KEY, log); } catch (e) { /* private mode */ }
+};
+
+// Errors caught in the key and display loops: shown for a while
+const reportError = (where, e) => {
+  console.error(where + ':', e);
+  logLine('Fehler (' + where + '): ' + (e && e.stack ? e.stack : e));
+  setStatus('Fehler (' + where + '): ' + (e && e.message ? e.message : e));
+  setTimeout(() => setStatus(''), 15000);
+};
+
+// The calculator runs in a worker thread. If it dies or stops taking keys,
+// the page itself keeps running: say so, keep the message for the next
+// start (to report it), and offer a restart instead of a dead keyboard
+const CRASH_KEY = 'db50x-crash';
+let crashed = false;
+const restartHint = ' – hier tippen zum Neustart';
+const reportCrash = (text) => {
+  console.error('Rechnerkern:', text);
+  logLine('Absturz des Rechners: ' + text);
+  if (crashed) return;
+  crashed = true;
+  try {
+    localStorage.setItem(CRASH_KEY,
+                         new Date().toLocaleString() + ' ' + BUILD_VERSION +
+                         ': ' + text);
+  } catch (e) { /* private mode */ }
+  setStatus('Absturz des Rechners (Text: Sicherung → Protokoll)' +
+            restartHint);
+  statusEl.onclick = () => location.reload();
+};
+const showStuck = (on, seconds) => {
+  if (crashed) return;
+  if (on) {
+    logLine('Rechner holt seit ' + seconds + ' s keine Tasten ab');
+    setStatus('Rechner reagiert seit ' + seconds + ' s nicht auf Tasten' +
+              restartHint);
+    statusEl.onclick = () => location.reload();
+  } else if (statusEl.onclick) {
+    setStatus('');
+    statusEl.onclick = null;
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Service worker: offline cache + cross-origin isolation headers
+// ---------------------------------------------------------------------------
+async function setupServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  // When a new version has been installed and takes over, reload once so
+  // that the new version runs right away (state is saved first).
+  if (navigator.serviceWorker.controller) {
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (reloading) return;
+      reloading = true;
+      setStatus('Update – starte neu …');
+      requestSave();
+      setTimeout(() => location.reload(), 800);
+    });
+  }
+  try {
+    await navigator.serviceWorker.register('sw.js');
+  } catch (e) {
+    console.warn('Service worker registration failed', e);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Key areas, copied from the original wasm/index.html (relative coordinates)
+// ---------------------------------------------------------------------------
+const key_map = [
+  [38,0.03,0.15,0.03,0.10],[39,0.20,0.32,0.03,0.10],[40,0.345,0.47,0.03,0.10],
+  [41,0.52,0.63,0.03,0.10],[42,0.68,0.80,0.03,0.10],[43,0.83,0.95,0.03,0.10],
+  [1,0.03,0.15,0.15,0.22],[2,0.20,0.32,0.15,0.22],[3,0.345,0.47,0.15,0.22],
+  [4,0.52,0.63,0.15,0.22],[5,0.68,0.80,0.15,0.22],[6,0.83,0.95,0.15,0.22],
+  [7,0.03,0.15,0.275,0.345],[8,0.20,0.32,0.275,0.345],[9,0.345,0.47,0.275,0.345],
+  [10,0.52,0.63,0.275,0.345],[11,0.68,0.80,0.275,0.345],[12,0.83,0.95,0.275,0.345],
+  [13,0.03,0.32,0.40,0.47],[14,0.345,0.47,0.40,0.47],[15,0.51,0.64,0.40,0.47],
+  [16,0.68,0.80,0.40,0.47],[17,0.83,0.95,0.40,0.47],
+  [18,0.03,0.15,0.52,0.59],[19,0.23,0.36,0.52,0.59],[20,0.42,0.56,0.52,0.59],
+  [21,0.62,0.75,0.52,0.59],[22,0.81,0.95,0.52,0.59],
+  [23,0.03,0.15,0.645,0.715],[24,0.23,0.36,0.645,0.715],[25,0.42,0.56,0.645,0.715],
+  [26,0.62,0.75,0.645,0.715],[27,0.81,0.95,0.645,0.715],
+  [28,0.028,0.145,0.77,0.84],[29,0.23,0.36,0.77,0.84],[30,0.42,0.56,0.77,0.84],
+  [31,0.62,0.75,0.77,0.84],[32,0.81,0.95,0.77,0.84],
+  [33,0.03,0.15,0.89,0.97],[34,0.23,0.36,0.89,0.97],[35,0.42,0.55,0.89,0.97],
+  [36,0.62,0.74,0.89,0.97],[37,0.81,0.95,0.89,0.97],
+];
+
+// External keyboard (iPad Magic Keyboard etc.), from the original page
+const keystroke_map = {
+  "0":34,"1":29,"2":30,"3":31,"4":24,"5":25,"6":26,"7":19,"8":20,"9":21,
+  ".":35,"+":37,"-":32,"*":27,"/":22,"'":6,"=":36," ":36,"`":1,"Alt":1,"Meta":1,
+  "Enter":13,"Backspace":17,"Escape":33,"F1":38,"F2":39,"F3":40,"F4":41,"F5":42,"F6":43,
+  "Shift":28,"Control":28,"Tab":28,
+  "a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":9,"j":10,"k":11,"l":12,
+  "m":14,"n":15,"o":16,"p":19,"q":20,"r":21,"s":22,"t":24,"u":25,"v":26,"w":27,
+  "x":29,"y":30,"z":31,"ArrowLeft":18,"ArrowRight":23,"ArrowUp":18,"ArrowDown":23,
+};
+
+// Queue of key events: a key number for "press", 0 for "release".
+// Press on touch-down and release on touch-up, so that holding a key
+// works (e.g. long press for the built-in help).
+const keyQueue = [];
+const activePointers = new Map();
+
+const canvas_key = document.getElementById('keyCanvas');
+canvas_key.width  = SIM_LCD_W;
+canvas_key.height = 416 * KB_RATIO;
+
+function keyAt(canvas, event) {
+  const r = canvas.getBoundingClientRect();
+  const x = (event.clientX - r.left) / r.width;
+  const y = (event.clientY - r.top) / r.height;
+  for (const [k, x0, x1, y0, y1] of key_map)
+    if (x > x0 && x < x1 && y > y0 && y < y1)
+      return k;
+  return 0;
+}
+
+canvas_key.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  const k = keyAt(canvas_key, e);
+  if (!k) return;
+  canvas_key.setPointerCapture(e.pointerId);
+  activePointers.set(e.pointerId, k);
+  keyQueue.push(k);
+});
+const release = (e) => {
+  if (activePointers.has(e.pointerId)) {
+    activePointers.delete(e.pointerId);
+    keyQueue.push(0);
+  }
+};
+canvas_key.addEventListener('pointerup', release);
+canvas_key.addEventListener('pointercancel', release);
+canvas_key.addEventListener('contextmenu', (e) => e.preventDefault());
+
+document.addEventListener('keydown', (e) => {
+  if (e.repeat || !backupPanel.hidden) return;
+  const k = keystroke_map[e.key];
+  if (k) { e.preventDefault(); keyQueue.push(k); }
+});
+document.addEventListener('keyup', (e) => {
+  if (!backupPanel.hidden) return;
+  if (keystroke_map[e.key]) { e.preventDefault(); keyQueue.push(0); }
+});
+
+// ---------------------------------------------------------------------------
+// LCD rendering (1 bit per pixel, mirrored scanlines), as in the original page
+// ---------------------------------------------------------------------------
+const lcd = document.getElementById('lcdCanvas');
+const lcdCtx = lcd.getContext('2d');
+// Offscreen 1:1 copy of the LCD, scaled up to device pixels on the canvas
+const lcdRaw = document.createElement('canvas');
+lcdRaw.width = SIM_LCD_SCANLINE;
+lcdRaw.height = SIM_LCD_H;
+const rawCtx = lcdRaw.getContext('2d');
+const imageData = rawCtx.createImageData(SIM_LCD_SCANLINE, SIM_LCD_H);
+
+function sizeLCD() {
+  // Size the canvas in whole device pixels and give it exactly that size on
+  // screen, so the browser never resamples (and blurs) the LCD image.
+  // Use a whole-number zoom factor when it costs at most 10% of the width:
+  // every LCD pixel then has the same size (e.g. iPad: x3 instead of x3.2).
+  const dpr = window.devicePixelRatio || 1;
+  const avail = document.getElementById('calc').getBoundingClientRect().width;
+  const devW = Math.floor(avail * dpr);
+  const zoom = devW / SIM_LCD_W;
+  const whole = Math.floor(zoom);
+  const w = (whole >= 1 && whole / zoom >= 0.9) ? whole * SIM_LCD_W : devW;
+  const h = Math.round(w * SIM_LCD_H / SIM_LCD_W);
+  lcd.width = w;
+  lcd.height = h;
+  lcd.style.width = (w / dpr) + 'px';
+  lcd.style.height = (h / dpr) + 'px';
+  blitLCD();
+}
+
+function blitLCD() {
+  lcdCtx.imageSmoothingEnabled = false;
+  lcdCtx.drawImage(lcdRaw, SIM_LCD_OFFSET, 0, SIM_LCD_W, SIM_LCD_H,
+                   0, 0, lcd.width, lcd.height);
+}
+window.addEventListener('resize', sizeLCD);
+
+const pixels32 = new Uint32Array(imageData.data.buffer);
+const LE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+const rgba = (r, g, b) => LE
+  ? (0xFF000000 | (b << 16) | (g << 8) | r) >>> 0
+  : ((r << 24) | (g << 16) | (b << 8) | 0xFF) >>> 0;
+const MONO_ON = rgba(213, 213, 213), MONO_OFF = rgba(0, 0, 0);
+
+// Precomputed RGB565 -> RGBA table (64K entries)
+const RGB565 = COLOR ? new Uint32Array(65536) : null;
+if (COLOR) {
+  for (let v = 0; v < 65536; v++) {
+    const r = (v >> 11) & 0x1F, g = (v >> 5) & 0x3F, b = v & 0x1F;
+    RGB565[v] = rgba((r << 3) | (r & 7), (g << 2) | (g & 3), (b << 3) | (b & 7));
+  }
+}
+
+function drawLCD(ptr) {
+  const width = SIM_LCD_SCANLINE;
+  if (COLOR) {
+    // Scanlines are stored right to left, like the black and white LCD
+    const src = Module.HEAPU16.subarray(ptr >> 1, (ptr >> 1) + width * SIM_LCD_H);
+    for (let y = 0, i = 0; y < SIM_LCD_H; y++) {
+      const row = y * width + width - 1;
+      for (let x = 0; x < width; x++, i++)
+        pixels32[row - x] = RGB565[src[i]];
+    }
+  } else {
+    const words = Module.HEAP32.subarray(ptr >> 2, (ptr >> 2) + 13 * SIM_LCD_H);
+    for (let i = 0; i < words.length; i++) {
+      const bitmask = words[i];
+      for (let bit = 0; bit < 32; bit++) {
+        const p = i * 32 + bit;
+        const x = p % width, y = (p / width) | 0;
+        pixels32[y * width + (width - 1 - x)] =
+          ((bitmask >> bit) & 1) ? MONO_ON : MONO_OFF;
+      }
+    }
+  }
+  rawCtx.putImageData(imageData, 0, 0);
+  blitLCD();
+}
+
+// ---------------------------------------------------------------------------
+// Persistent state: state/ is an IndexedDB-backed directory (IDBFS).
+// The calculator writes state/DB50X.48S on the RPL thread (Off, SaveState,
+// or a save request sent from here); every save bumps ui_state_saves(),
+// and we then flush the directory to IndexedDB.
+// ---------------------------------------------------------------------------
+const SAVE_KEY = 107;            // WASM_SAVE_KEY / tests::SAVE_PGM
+const LOAD_KEY = 109;            // WASM_LOAD_KEY: load the file in state/.load
+const AUTOSAVE_IDLE_MS = 2000;   // save this long after the last key
+let runtimeReady = false;
+let lastKeyTime = 0;
+let dirty = false;
+let syncing = false, syncPending = false;
+
+function persist() {
+  if (syncing) { syncPending = true; return; }
+  syncing = true;
+  FS.syncfs(false, (err) => {
+    syncing = false;
+    if (err) console.warn('State sync failed', err);
+    if (syncPending) { syncPending = false; persist(); }
+  });
+}
+
+function requestSave() {
+  if (!runtimeReady) return;
+  dirty = false;
+  Module.ui_push_key(SAVE_KEY);
+}
+
+// ---------------------------------------------------------------------------
+// File names for Save State and similar menus, asked by the calculator
+// (sim-window.cpp, wasm_ask_name) through the main thread
+// ---------------------------------------------------------------------------
+self.db50xAskName = (title, program) => {
+  const d = new Date();
+  const two = (n) => String(n).padStart(2, '0');
+  const suggest = program + '-' + d.getFullYear() + '-'
+    + two(d.getMonth() + 1) + '-' + two(d.getDate());
+  return prompt(title + ': Dateiname', suggest);
+};
+
+// ---------------------------------------------------------------------------
+// Backup panel: export state files to the device and import them back.
+// Sharing and file pickers need a direct tap, so this lives in the page and
+// not in the calculator's menus.
+// ---------------------------------------------------------------------------
+const STATE_DIR = '/state';
+const backupPanel = document.getElementById('backupPanel');
+const backupList = document.getElementById('backupList');
+const backupMsg = document.getElementById('backupMsg');
+const importFile = document.getElementById('importFile');
+const isStateFile = (n) => /\.48s$/i.test(n) && !n.startsWith('.');
+
+function currentStateFile() {
+  try {
+    const p = FS.readFile(STATE_DIR + '/.state.setting', { encoding: 'utf8' });
+    return p.split('/').pop();
+  } catch (e) {
+    return '';
+  }
+}
+
+function renderBackupList() {
+  backupList.textContent = '';
+  const current = currentStateFile();
+  const names = FS.readdir(STATE_DIR).filter(isStateFile)
+    .sort((a, b) => a.localeCompare(b));
+  if (!names.length) {
+    const li = document.createElement('li');
+    li.textContent = 'Noch keine gespeicherten Zustände.';
+    backupList.appendChild(li);
+  }
+  for (const name of names) {
+    const st = FS.stat(STATE_DIR + '/' + name);
+    const li = document.createElement('li');
+    const label = document.createElement('span');
+    label.className = 'name';
+    label.textContent = name;
+    const info = document.createElement('small');
+    info.textContent = (name === current ? 'aktueller Zustand · ' : '')
+      + new Date(st.mtime).toLocaleString('de-DE') + ' · '
+      + Math.max(1, Math.round(st.size / 1024)) + ' KB';
+    label.appendChild(info);
+    const exp = document.createElement('button');
+    exp.textContent = 'Exportieren';
+    exp.onclick = () => exportStateFile(name);
+    li.append(label);
+    if (name !== current) {
+      const load = document.createElement('button');
+      load.textContent = 'Laden';
+      load.onclick = () => loadStateFile(name);
+      li.appendChild(load);
+    }
+    li.appendChild(exp);
+    if (name !== current) {
+      const del = document.createElement('button');
+      del.textContent = 'Löschen';
+      del.onclick = () => {
+        if (!confirm(name + ' in dieser App löschen?')) return;
+        FS.unlink(STATE_DIR + '/' + name);
+        persist();
+        renderBackupList();
+      };
+      li.appendChild(del);
+    }
+    backupList.appendChild(li);
+  }
+}
+
+function loadStateFile(name, confirmed) {
+  if (!confirmed && !confirm(name + ' in den Rechner laden?\n\n'
+               + 'Der aktuelle Zustand wird vorher gesichert.')) return;
+  FS.writeFile(STATE_DIR + '/.load', name);
+  backupPanel.hidden = true;
+  Module.ui_push_key(LOAD_KEY);
+}
+
+async function exportStateFile(name) {
+  const data = FS.readFile(STATE_DIR + '/' + name);
+  // .48S files are RPL source text
+  const file = new File([data], name, { type: 'text/plain' });
+  const touch = matchMedia('(pointer: coarse)').matches;
+  if (touch && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      backupMsg.textContent = name + ' exportiert.';
+    } catch (e) {
+      if (e.name !== 'AbortError') backupMsg.textContent = 'Export fehlgeschlagen: ' + e.message;
+    }
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  backupMsg.textContent = name + ' heruntergeladen.';
+}
+
+importFile.addEventListener('change', async () => {
+  const f = importFile.files[0];
+  importFile.value = '';
+  if (!f) return;
+  let name = stateFileName(f.name);
+  // The calculator saves its running state into the current file when it
+  // switches off or the app is left: an import must not take its place.
+  if (name.toLowerCase() === currentStateFile().toLowerCase()) {
+    const d = new Date();
+    const two = (n) => String(n).padStart(2, '0');
+    const suggest = name.replace(/\.48s$/i, '') + '-' + d.getFullYear() + '-'
+      + two(d.getMonth() + 1) + '-' + two(d.getDate()) + '.48S';
+    const answer = prompt(name + ' ist der Name des aktuellen Zustands.\n'
+                          + 'Unter welchem Namen importieren?', suggest);
+    if (!answer) return;
+    name = stateFileName(answer);
+    if (name.toLowerCase() === currentStateFile().toLowerCase()) {
+      backupMsg.textContent = 'Bitte einen anderen Namen wählen.';
+      return;
+    }
+  }
+  const path = STATE_DIR + '/' + name;
+  if (FS.analyzePath(path).exists && !confirm(name + ' ersetzen?')) return;
+  FS.writeFile(path, new Uint8Array(await f.arrayBuffer()));
+  persist();
+  renderBackupList();
+  backupMsg.textContent = name + ' importiert.';
+  if (confirm(name + ' importiert. Jetzt in den Rechner laden?\n\n'
+              + 'Der aktuelle Zustand wird vorher gesichert.'))
+    loadStateFile(name, true);
+});
+
+function stateFileName(name) {
+  name = name.trim().replace(/[\/\\]/g, '_').replace(/^\.+/, '');
+  if (!isStateFile(name)) name = name.replace(/\.txt$/i, '') + '.48S';
+  return name;
+}
+
+function waitForSave(before, ms) {
+  return new Promise((resolve) => {
+    const t0 = performance.now();
+    const check = () => {
+      if (Module.ui_state_saves() !== before || performance.now() - t0 > ms)
+        resolve();
+      else
+        setTimeout(check, 50);
+    };
+    check();
+  });
+}
+
+document.getElementById('backup').addEventListener('click', async (e) => {
+  e.preventDefault();
+  if (!runtimeReady) return;
+  backupMsg.textContent = 'Aktuellen Zustand sichern …';
+  backupPanel.hidden = false;
+  const before = Module.ui_state_saves();
+  requestSave();
+  await waitForSave(before, 3000);
+  backupMsg.textContent = '';
+  renderBackupList();
+});
+document.getElementById('importBtn').addEventListener('click', () => importFile.click());
+document.getElementById('backupClose').addEventListener('click', () => {
+  backupPanel.hidden = true;
+});
+const logBox = document.getElementById('logBox');
+const logText = document.getElementById('logText');
+document.getElementById('logBtn').addEventListener('click', () => {
+  logBox.hidden = !logBox.hidden;
+  logText.textContent = readLog() || '(leer)';
+  if (!logBox.hidden) {
+    logText.scrollTop = logText.scrollHeight;
+    logBox.scrollIntoView();
+  }
+});
+document.getElementById('logCopy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(readLog());
+    backupMsg.textContent = 'Protokoll kopiert.';
+  } catch (e) {
+    // No clipboard access: select the text for "Kopieren" of the system
+    const range = document.createRange();
+    range.selectNodeContents(logText);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    backupMsg.textContent = 'Text markiert: über das Menü kopieren.';
+  }
+});
+document.getElementById('logClear').addEventListener('click', () => {
+  if (!confirm('Protokoll leeren?')) return;
+  try { localStorage.removeItem(LOG_KEY); } catch (e) { /* private mode */ }
+  logText.textContent = '(leer)';
+});
+
+// Leaving the app (home button, app switcher, screen lock)
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') requestSave();
+});
+window.addEventListener('pagehide', requestSave);
+
+// The calculator stores files named by a text (e.g. "BATTERY.CSV" 'ΣData'
+// STO, then Σ+) in data/, as on the calculator's disk. Keep that folder in
+// the saved part of the file system, so that such files persist.
+function linkDataFolder() {
+  try { FS.mkdir('/state/data'); } catch (e) { /* exists */ }
+  try { FS.symlink('/state/data', '/data'); } catch (e) { /* exists */ }
+}
+
+function mountState(done) {
+  try { FS.mkdir('/state'); } catch (e) { /* exists */ }
+  const idbfs = (typeof IDBFS !== 'undefined') ? IDBFS : FS.filesystems.IDBFS;
+  if (!idbfs) {
+    console.warn('IDBFS not linked: state will not persist');
+    linkDataFolder();
+    done();
+    return;
+  }
+  FS.mount(idbfs, {}, '/state');
+  FS.syncfs(true, (err) => {
+    if (err) console.warn('Loading saved state failed', err);
+    linkDataFolder();
+    done();
+  });
+}
+
+function startCalculator() {
+  window.Module = {
+    onRuntimeInitialized() {
+      mountState(boot);
+    },
+    // Errors of the calculator thread only arrive here
+    printErr(text) {
+      console.warn(text);
+      if (/Thread-Fehler|worker sent an error|Aborted|RuntimeError|exceeded|unreachable/i
+          .test(text))
+        reportCrash(text);
+      else
+        logLine(text);
+    },
+    onAbort(what) {
+      reportCrash('abort: ' + what);
+    },
+  };
+  const s = document.createElement('script');
+  s.src = WASM_JS;
+  s.onerror = () => setStatus('Konnte ' + WASM_JS + ' nicht laden.');
+  document.body.appendChild(s);
+}
+
+function boot() {
+  logLine('Start ' + BUILD_VERSION + ', ' + navigator.userAgent);
+  let lastCrash = null;
+  try {
+    lastCrash = localStorage.getItem(CRASH_KEY);
+    localStorage.removeItem(CRASH_KEY);
+  } catch (e) { /* private mode */ }
+  if (lastCrash) {
+    setStatus('Letzter Absturz: ' + lastCrash);
+    setTimeout(() => setStatus(''), 30000);
+  } else {
+    setStatus('Build ' + BUILD_VERSION);
+    setTimeout(() => setStatus(''), 3000);
+  }
+  sizeLCD();
+  Module.ui_init();
+  runtimeReady = true;
+  let saves = Module.ui_state_saves ? Module.ui_state_saves() : 0;
+  let lcdPtr = 0;
+  // Take the pending screen before drawing it: if drawing failed, a kept
+  // pointer would stop all later screen updates
+  const redraw = () => {
+    const ptr = lcdPtr;
+    lcdPtr = 0;
+    if (!ptr) return;
+    try {
+      drawLCD(ptr);
+    } catch (e) {
+      reportError('Anzeige', e);
+    }
+  };
+  // This loop is the only path from the keyboard to the calculator: an
+  // exception must not end it, or every key would be ignored from then on
+  // The calculator's key buffer holds only a few keys: hand a key over only
+  // when there is room, so that keys typed while it is busy are not lost.
+  // Keys left in that buffer for long mean the calculator is stuck.
+  const KEY_SLOTS = Module.ui_keys_free ? Module.ui_keys_free() : 0;
+  const STUCK_MS = 8000;
+  let lastFree = KEY_SLOTS, lastProgress = Date.now(), stuck = false;
+  const tick = () => {
+    try {
+      let changed = false;
+      const now = Date.now();
+      let free = KEY_SLOTS ? Module.ui_keys_free() : 1;
+      if (free >= KEY_SLOTS || free > lastFree)
+        lastProgress = now;
+      if (keyQueue.length && free > 0) {
+        Module.ui_push_key(keyQueue.shift());
+        free--;
+        lastKeyTime = now;
+        dirty = true;
+        changed = true;
+      } else if (keyQueue.length) {
+        // Waiting for room in the key buffer
+      } else if (dirty && activePointers.size === 0 &&
+                 now - lastKeyTime > AUTOSAVE_IDLE_MS) {
+        requestSave();
+      }
+      if (Module.ui_state_saves) {
+        const n = Module.ui_state_saves();
+        if (n !== saves) { saves = n; persist(); }
+      }
+      lastFree = free;
+      const waited = now - lastProgress;
+      if (KEY_SLOTS && (waited > STUCK_MS) !== stuck) {
+        stuck = !stuck;
+        showStuck(stuck, Math.round(waited / 1000));
+      }
+      if (!lcdPtr) lcdPtr = Module.ui_lcd_buffer();
+      if (changed || lcdPtr) requestAnimationFrame(redraw);
+    } catch (e) {
+      reportError('Tastenschleife', e);
+    } finally {
+      setTimeout(tick, keyQueue.length ? 20 : 50);
+    }
+  };
+  requestAnimationFrame(tick);
+}
+
+(async () => {
+  await setupServiceWorker();
+  if (self.crossOriginIsolated) {
+    startCalculator();
+    return;
+  }
+  // The WASM build uses threads and needs cross-origin isolation.
+  // Once the service worker controls the page, it adds the needed headers;
+  // reload once to get them.
+  if (navigator.serviceWorker && !sessionStorage.getItem('coi-reload')) {
+    sessionStorage.setItem('coi-reload', '1');
+    await navigator.serviceWorker.ready;
+    location.reload();
+    return;
+  }
+  setStatus('Fehler: Seite ist nicht cross-origin-isoliert (HTTPS + Header nötig).');
+})();
+</script>
+</body>
+</html>

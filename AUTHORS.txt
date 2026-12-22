@@ -1,0 +1,29 @@
+This software was brought to you by the DB48X authors below
+(in order of appearance):
+
+- Christophe de Dinechin <christophe@dinechin.org>
+- spiff72 <mgobluevictor@gmail.com> (keyboard overlay)
+- Camille Wormser <cwormser@google.com> (complex number fixes)
+- Conrado Seibel <conrado.seibel@novatechautomation.com> (help file fix)
+- Kjell Christenson <kjell.christenson@gmail.com> (simulator fix)
+- Václav Kadlčík <vkadlcik@redhat.com> (documentation fix)
+- Franco Trimboli <sunpazed@gmail.com> (WASM port)
+- Jean Wilson (Equation Library and associated documentation)
+- GitHub user mipa83 (Windows documentation)
+- Philippe Martens (be.philippe@icloud.com)
+- LdBeth <andpuke@foxmail.com> (Bug fixes)
+- Thomas Eberhardt <sneakywumpus@gmail.com> (Bug fixes)
+- Ed van Gasteren <Ed@vanGasteren.net> (Bug fixes)
+- Jerome Ibanes <jibanes@gmail.com> (Dockerfile)
+- Jesus Cano <jcanovel@gmail.com>
+- Riccardo Lucatuorto <gnuduncan@gmail.com>
+- Ralf Ahlbrink <raprism@users.noreply.github.com>
+- Mikael Djurfeldt <mikael@djurfeldt.com>
+- Pasquale Pigazzini <pasquale.pigazzini@gmail.com>
+- Wolf <wolfwings@wolfwings.us>
+- Alex Sergeev <alexander.sergeev@live.com>
+- George Campbell <geocolumbus@gmail.com>
+
+Copyright (c) 2022-2026, the DB48X authors
+
+Thank you!
